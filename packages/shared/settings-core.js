@@ -180,9 +180,23 @@ let browserOptions = null;
 function buildBrowserChoice(section) {
   const controls = document.createElement("div");
   controls.className = "browser-choice";
-  controls.innerHTML = '<label for="quotaSource">用量來源</label><select id="quotaSource"><option value="codex">Codex 登入</option><option value="browser">瀏覽器登入</option></select><label for="quotaBrowser">此面板使用的瀏覽器</label><select id="quotaBrowser"></select><p class="hint" id="quotaBrowserHint"></p>';
+  // 來源選項由各 app 的 auth.browserSources 決定；單一來源時隱藏來源選單
+  // （Qwen 只有瀏覽器橋接一條路）。未設定時沿用 Codex 的兩來源。
+  const sources = APP_CONFIG.auth.browserSources || [
+    { value: "codex", label: "Codex 登入" },
+    { value: "browser", label: "瀏覽器登入" }
+  ];
+  controls.innerHTML = '<label for="quotaSource">用量來源</label><select id="quotaSource"></select><label for="quotaBrowser">此面板使用的瀏覽器</label><select id="quotaBrowser"></select><p class="hint" id="quotaBrowserHint"></p>';
   section.prepend(controls);
   const source = controls.querySelector("#quotaSource");
+  source.replaceChildren(...sources.map((entry) => {
+    const option = document.createElement("option");
+    option.value = entry.value; option.textContent = entry.label; return option;
+  }));
+  if (sources.length === 1) {
+    source.hidden = true;
+    controls.querySelector('label[for="quotaSource"]').hidden = true;
+  }
   const browser = controls.querySelector("#quotaBrowser");
   const bridgeButton = document.createElement("button");
   bridgeButton.type = "button"; bridgeButton.className = "secondary";
@@ -199,7 +213,8 @@ function buildBrowserChoice(section) {
     browser.value = value.browser; browser.disabled = value.source !== "browser";
     bridgeButton.hidden = value.source !== "browser";
     controls.querySelector("#quotaBrowserHint").textContent = value.source === "browser"
-      ? '選擇會立即儲存，只影響此面板。請先安裝用量橋接擴充套件；登入後保持瀏覽器開啟。' : '讀取此面板的 Codex 登入檔。';
+      ? '選擇會立即儲存，只影響此面板。請先安裝用量橋接擴充套件；登入後保持瀏覽器開啟。'
+      : (APP_CONFIG.auth.bridgeDirectHint || '讀取此面板的 Codex 登入檔。');
   }
   async function change() {
     source.disabled = browser.disabled = true;
@@ -218,7 +233,7 @@ function buildBrowserChoice(section) {
 function renderAuthStatus(loggedIn) {
   const auth = APP_CONFIG.auth;
   els.authStatus.textContent = browserOptions?.source === "browser"
-    ? (loggedIn ? `已連線：${browserOptions.email || "瀏覽器帳號"}` : "尚未連線：按登入 ChatGPT 連接此瀏覽器")
+    ? (loggedIn ? `已連線：${browserOptions.email || "瀏覽器帳號"}` : (APP_CONFIG.auth.bridgeNotConnectedText || "尚未連線：按登入 ChatGPT 連接此瀏覽器"))
     : (loggedIn ? auth.loggedInText : auth.loggedOutText);
   els.authLoginBtn.hidden = loggedIn;
   els.authLogoutBtn.hidden = !loggedIn;
@@ -229,7 +244,8 @@ async function login() {
   els.authLoginBtn.disabled = true;
   const choices = document.querySelectorAll(".browser-choice select");
   choices.forEach((select) => { select.disabled = true; });
-  els.authStatus.textContent = browserOptions?.source === "browser" ? "請在選定瀏覽器完成橋接並登入 ChatGPT（2 分鐘內）…" : auth.loginPendingText;
+  els.authStatus.textContent = browserOptions?.source === "browser"
+    ? (APP_CONFIG.auth.bridgeLoginPendingText || "請在選定瀏覽器完成橋接並登入 ChatGPT（2 分鐘內）…") : auth.loginPendingText;
   try {
     const result = await window.quotaBridge.login();
     if (result?.cancelled) { renderAuthStatus(await window.quotaBridge.getAuthStatus()); return; }

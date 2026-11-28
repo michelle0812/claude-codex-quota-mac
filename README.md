@@ -1,15 +1,16 @@
-# Claude、Codex、Google、Grok & Perch 額度 for macOS
+# Claude、Codex、Google、Grok、Perch & Qwen 額度 for macOS
 
-五款專為 **macOS** 打造的用量桌面小工具，以繁體中文顯示用量、重置或釋出時間及使用節奏。
-它們是**五個各自獨立的 App**，共用同一份 UI／HUD／節奏判斷邏輯，因此放在同一個 repo 維護。
+六款專為 **macOS** 打造的用量桌面小工具，以繁體中文顯示用量、重置或釋出時間及使用節奏。
+它們是**六個各自獨立的 App**，共用同一份 UI／HUD／節奏判斷邏輯，因此放在同一個 repo 維護。
 
 | App | 看什麼 | 資料來源 | 安裝後名稱 |
 |---|---|---|---|
 | **Claude 額度** | Claude Code 用量，**支援多個 claude.ai 帳號各一個面板** | 本機 statusLine hook，或登入 claude.ai 讀帳號級別用量 | `/Applications/Claude 額度.app` |
-| **Codex 額度** | Codex（ChatGPT 訂閱）用量，**支援多個帳號各一個面板** | 在齒輪裡登入 ChatGPT（或沿用 `codex login` 的 `~/.codex/auth.json`），直接打 OpenAI 用量 API | `/Applications/Codex 額度.app` |
+| **Codex 額度** | Codex（ChatGPT 訂閱）用量，**支援多個帳號各一個面板** | 在齒輪裡登入 ChatGPT（或沿用 `codex login` 的 `~/.codex/auth.json`），直接打 OpenAI 用量 API；或瀏覽器橋接 | `/Applications/Codex 額度.app` |
 | **Google 額度** | Google (Antigravity / Gemini) 用量，**支援多帳號各一個面板** | 官方 AGY CLI `/usage` JSON；點擊圓球切換三組用量 | `/Applications/Google 額度.app` |
 | **Grok 額度** | Grok (xAI) 用量，**支援多帳號各一個面板** | 本機 `~/.grok/` 憑證與即時 Session Context Window / 累積用量 | `/Applications/Grok 額度.app` |
 | **Perch 額度** | Roost／Manual 滾動額度與本期 PT | 唯讀沿用本機 Perch CLI 登入，查詢官方帳號用量 | `Perch 額度.app` |
+| **Qwen 額度** | Qwen 訂閱每週 credits 用量與重置時間 | **瀏覽器橋接**：擴充套件在真實瀏覽器讀 chat.qwen.ai session，只回傳用量快照 | `Qwen 額度.app` |
 
 > [!IMPORTANT]
 > **這些 App 還沒有 Apple 公證（notarization）**，所以第一次開啟會被 Gatekeeper 擋下來，
@@ -96,6 +97,35 @@ npm --prefix apps/perch run test:ui
 ```
 
 UI 測試使用隔離資料目錄、合成憑證及模擬回應，不存取真實帳號。`test:ui` 預設借用既有 Codex Electron runtime，也可傳入 Electron 執行檔路徑。2026-10-27 已通過五款 App 回歸測試、打包後畫面測試與本機 ARM App 建置。在 App 相同的 Electron runtime 直接查詢全新官方回應，已驗證 Pro 帳號的 Roost、Manual 與本期 PT，且比對確認查詢前後 CLI 憑證完全未變；一般 Node.js 查詢曾逾時，連線驗收以實際 Electron runtime 為準。Perch 自 v1.3.2 納入正式發布，與其他四款 App 一同由母艦使用固定憑證簽署；ARM／Intel 各有獨立 DMG 與五合一 ZIP。
+
+### Qwen 額度（v1.3.2 起提供）
+
+Qwen **沒有給 CLI 憑證用的用量 API**：`api.qwen.ai` 路由圖只有模型 gateway，
+`auth.qwen.ai` 只有 OAuth 四條路由；本機 `~/.qwen/subscription_credentials.json` 的 token
+打 chat.qwen.ai 網頁 API 一律 401。Qwen Code 每週額度在 `sg-entitlement.qwen.com` 的
+entitlement endpoint，只認**網頁登入 token**（chat.qwen.ai 的 `localStorage.token`）；
+而 Google 登入會擋 Electron 內嵌瀏覽器。
+因此 Qwen 額度採**瀏覽器橋接**（與 Codex 的「瀏覽器登入」同款架構）：
+
+1. 安裝 `browser-extension-qwen/chromium` 擴充套件（Chrome：開發人員模式→載入未封裝項目；
+   Firefox／Zen：`node scripts/build-browser-extension.js` 產生 firefox 版後暫時載入）。
+2. 面板齒輪→「登入 Qwen（瀏覽器橋接）」→ 選定瀏覽器開配對頁（路徑 `/pair-qwen`，
+   與 Codex 橋接的 `/pair` 錯開，避免兩個擴充搶配對）。
+3. 擴充在瀏覽器內讀 `localStorage.token`，打 `sg-entitlement.qwen.com/api/entitlement/agent/usage`
+   拿每週額度，**只把白名單快照（email／帳號 ID／方案／已用比例／視窗長度／重置時間）傳回面板**；
+   token 與 cookie 不出瀏覽器。橋接只監聽 loopback、隨機配對密鑰、面板關閉即失效。
+4. 保持瀏覽器與 chat.qwen.ai 分頁開啟；擴充每 3 分鐘更新，面板 10 分鐘未收到資料報過期。
+
+顯示訂閱每週 credits 的已用比例與**整窗重置**倒數（非滾動釋出），並依重置時間計算使用節奏。
+面板綁定首次快照的帳號；瀏覽器換帳號會拒絕新資料直到重新連線。
+entitlement 為未公開介面，改版可能失效；失效時面板顯示錯誤，不偽裝用量。
+
+```sh
+npm run install:qwen
+npm run start:qwen
+npm run test:qwen
+npm --prefix apps/qwen run test:ui
+```
 
 ## 畫面
 

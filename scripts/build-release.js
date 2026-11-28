@@ -34,12 +34,13 @@ const APPS = [
   { dir: "apps/codex", product: "Codex 額度" },
   { dir: "apps/google", product: "Google 額度" },
   { dir: "apps/grok", product: "Grok 額度" },
-  { dir: "apps/perch", product: "Perch 額度" }
+  { dir: "apps/perch", product: "Perch 額度" },
+  { dir: "apps/qwen", product: "Qwen 額度" }
 ];
 
 // electron-builder 的 mac 輸出目錄：arm64 在 mac-arm64/，x64 在 mac/。
 function combinedZipName(v, key) {
-  return `ClaudeCodexGoogleGrokPerchQuota-${v}-macOS-${key}.zip`;
+  return `ClaudeCodexGoogleGrokPerchQwenQuota-${v}-macOS-${key}.zip`;
 }
 
 const ARCHES = [
