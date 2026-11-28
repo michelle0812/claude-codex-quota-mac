@@ -1,6 +1,6 @@
 {
   "name": "claude-codex-quota-mac",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Claude、Codex、Google、Grok、Perch 與 Qwen 六個 macOS 用量面板。",
   "private": true,
   "license": "MIT",

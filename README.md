@@ -98,7 +98,7 @@ npm --prefix apps/perch run test:ui
 
 UI 測試使用隔離資料目錄、合成憑證及模擬回應，不存取真實帳號。`test:ui` 預設借用既有 Codex Electron runtime，也可傳入 Electron 執行檔路徑。2026-10-27 已通過五款 App 回歸測試、打包後畫面測試與本機 ARM App 建置。在 App 相同的 Electron runtime 直接查詢全新官方回應，已驗證 Pro 帳號的 Roost、Manual 與本期 PT，且比對確認查詢前後 CLI 憑證完全未變；一般 Node.js 查詢曾逾時，連線驗收以實際 Electron runtime 為準。Perch 自 v1.3.2 納入正式發布，與其他四款 App 一同由母艦使用固定憑證簽署；ARM／Intel 各有獨立 DMG 與五合一 ZIP。
 
-### Qwen 額度（v1.3.2 起提供）
+### Qwen 額度（v1.3.3 起提供）
 
 Qwen **沒有給 CLI 憑證用的用量 API**：`api.qwen.ai` 路由圖只有模型 gateway，
 `auth.qwen.ai` 只有 OAuth 四條路由；本機 `~/.qwen/subscription_credentials.json` 的 token
