@@ -13,12 +13,13 @@ const { buildPaceAdvice } = require("../shared-gen/pace-advice");
 const DEFAULT_TOKEN_FILE = path.join(os.homedir(), ".gemini", "antigravity-cli", "antigravity-oauth-token");
 const AGY_EXECUTABLE = path.join(os.homedir(), ".local", "bin", "agy");
 const REQUEST_TIMEOUT_MS = 45_000;
+const RESET_ROLLOVER_GRACE_MS = 5 * 60_000;
 const FIVE_HOUR_WINDOW_MINS = 300;
 const SEVEN_DAY_WINDOW_MINS = 10080;
 const QUOTA_GROUPS = Object.freeze([
   Object.freeze({ id: "gemini", label: "Gemini Models", shortId: "gemini-5h", weeklyId: "gemini-weekly" }),
   Object.freeze({ id: "third-party", label: "Claude and GPT Models", shortId: "3p-5h", weeklyId: "3p-weekly" }),
-  Object.freeze({ id: "argon", label: "Gemini 4 Argon", shortId: null, weeklyId: "gemini-argon-wtu-weekly" })
+  Object.freeze({ id: "argon", label: "Gemini 4 Argon", shortId: null, weeklyId: "gemini-argon-wtu-weekly", optional: true })
 ]);
 const quotaError = (message, code) => Object.assign(new Error(message), { code });
 function quotaGroup(id) {
@@ -111,14 +112,31 @@ function parseUsageDocument(document, { now = Date.now() } = {}) {
     }
     const expectedWindow = duration === FIVE_HOUR_WINDOW_MINS ? "5h" : "weekly";
     if (bucket.window !== expectedWindow) throw quotaError("AGY 額度視窗不符。", "INVALID_USAGE");
-    const resetsAt = normalizeResetTime(bucket.reset_time);
-    if (!resetsAt || Date.parse(resetsAt) <= now) throw quotaError("AGY 額度重置時間缺漏或已過期。", "INVALID_USAGE");
+    let resetsAt = normalizeResetTime(bucket.reset_time || null);
+    const resetMs = resetsAt ? Date.parse(resetsAt) : NaN;
+    if (!Number.isFinite(resetMs) || resetMs <= now) {
+      // Unused buckets (remaining_fraction === 1) report epoch/empty reset_time
+      // (e.g. 1970-01-01T00:00:00Z) until the window starts counting down.
+      if (fraction === 1) {
+        resetsAt = null;
+      } else if (!Number.isFinite(resetMs) || resetMs <= now - RESET_ROLLOVER_GRACE_MS) {
+        throw quotaError("AGY 額度重置時間缺漏或已過期。", "INVALID_USAGE");
+      }
+    }
     const remainingPercent = Math.round(fraction * 10000) / 100;
     return { remainingPercent, usedPercent: Math.round((100 - remainingPercent) * 100) / 100,
       windowDurationMins: duration, resetsAt };
   }
-  const groups = QUOTA_GROUPS.map(group => ({ id: group.id, name: group.label,
-    primary: windowFor(group.shortId, FIVE_HOUR_WINDOW_MINS), secondary: windowFor(group.weeklyId, SEVEN_DAY_WINDOW_MINS) }));
+  const groups = QUOTA_GROUPS
+    .map(group => ({
+      id: group.id,
+      name: group.label,
+      optional: group.optional === true,
+      primary: windowFor(group.shortId, FIVE_HOUR_WINDOW_MINS),
+      secondary: windowFor(group.weeklyId, SEVEN_DAY_WINDOW_MINS)
+    }))
+    .filter(group => !group.optional || group.primary || group.secondary)
+    .map(({ optional, ...group }) => group);
   for (const group of groups) {
     group.paceAdvice = buildPaceAdvice({ ...group, limitId: `google:${group.id}` }, new Date(now).toISOString());
   }

@@ -45,9 +45,23 @@ async function verifyCore() {
   await check("missing windows/groups remain missing, never read as zero or borrowed from another group", () => {
     const d = structuredClone(usage); d.command.data.groups = [d.command.data.groups[1]];
     const groups = parseUsageDocument(d, { now: NOW }).groups;
+    assert.deepEqual(groups.map(g => g.id), ["gemini", "third-party"]);
     assert.equal(groups[0].primary, null); assert.equal(groups[0].secondary, null);
-    assert.equal(groups[2].primary, null); assert.equal(groups[2].secondary, null);
     assert.ok(groups[1].primary);
+  });
+  await check("omits optional Argon group when merged into Gemini Models and accepts epoch reset_time on unused 5h buckets", () => {
+    const d = structuredClone(usage);
+    d.command.data.groups = d.command.data.groups.slice(0, 2);
+    const short3p = buckets(d).find(b => b.id === "3p-5h");
+    short3p.remaining_fraction = 1;
+    short3p.reset_time = "1970-01-01T00:00:00Z";
+    const result = parseUsageDocument(d, { now: NOW });
+    assert.deepEqual(result.groups.map(g => g.name), ["Gemini Models", "Claude and GPT Models"]);
+    assert.equal(result.groups[1].primary.remainingPercent, 100);
+    assert.equal(result.groups[1].primary.usedPercent, 0);
+    assert.equal(result.groups[1].primary.resetsAt, null);
+    delete short3p.reset_time;
+    assert.equal(parseUsageDocument(d, { now: NOW }).groups[1].primary.resetsAt, null);
   });
   await check("rejects old web API data, context usage, non-usage commands, agent turns and malformed fractions", () => {
     for (const d of [{ groups: [] }, { context_window: { used_percentage: 73 } }, { status: "ERROR" },

@@ -29,7 +29,7 @@ const accountService = createAccountService({
   selectSource: async () => {
     const choice = await dialog.showMessageBox({
       type: "question", title: "連接 AGY 帳號", message: "連接本機已登入的 AGY？",
-      detail: "點擊圓球切換 Gemini Models、Claude and GPT Models、Gemini 4 Argon 的用量。",
+      detail: "點擊圓球切換 Gemini Models、Claude and GPT Models 的用量。",
       buttons: ["連接本機 AGY", "取消"], defaultId: 0, cancelId: 1, noLink: true
     });
     return choice.response === 0 ? { type: "keychain" } : null;
