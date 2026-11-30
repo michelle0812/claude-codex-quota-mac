@@ -118,7 +118,7 @@ require(${JSON.stringify(path.join(bundle, "Contents/Resources/app.asar/src/main
     const initial = await until(async () => { const s = await getState(); return s.status === "ready" && s; }, "Initial quota did not become ready");
     await until(() => main.eval("document.readyState === 'complete' && document.querySelector('#quotaGroupName')?.textContent === 'Gemini Models'"), "Group selector did not finish loading");
     assert.equal(initial.quota.limitId, "google:all"); assert.equal(initial.quota.source, "agy-cli");
-    assert.equal(initial.quota.groups.length, 3);
+    assert.equal(initial.quota.groups.length, 2);
     assert.deepEqual(await main.eval("[innerWidth,innerHeight]"), [390,336]);
     assert.equal(await main.eval("getComputedStyle(document.querySelector('#quotaGroupName')).fontSize"), "11px");
     const previewPaths = [];
@@ -161,11 +161,11 @@ require(${JSON.stringify(path.join(bundle, "Contents/Resources/app.asar/src/main
     await settings.eval("document.querySelector('#disconnect').click();true");
     await until(async () => { const state = await getState(); return state.status === "error" && state.quota === null; }, "Disconnect kept old quota");
     await settings.eval("document.querySelector('#connect').click();true");
-    await until(async () => { const state = await getState(); return state.status === "ready" && state.quota?.groups?.length === 3; }, "Reconnect did not restore three groups");
+    await until(async () => { const state = await getState(); return state.status === "ready" && state.quota?.groups?.length === 2; }, "Reconnect did not restore two groups");
     assert.equal(JSON.parse(await fs.readFile(path.join(directory, "agy-account.json"), "utf8")).keychainAccount, "antigravity");
     assert.equal(await fs.readFile(tokenFile, "utf8"), tokenBytes);
     assert.deepEqual(main.errors, []); assert.deepEqual(settings.errors, []);
-    console.log("Verified packaged Google orb: original 390×336 size, cyclic mouse/keyboard selection, per-group percentages/reset/pace, missing Argon 5h, persistence after refresh/reload, stale error preservation, settings and disconnect/reconnect, no heading overlap or renderer errors.");
+    console.log("Verified packaged Google orb: original 390×336 size, cyclic mouse/keyboard selection, per-group percentages/reset/pace, persistence after refresh/reload, stale error preservation, settings and disconnect/reconnect, no heading overlap or renderer errors.");
   } catch (error) {
     throw new Error(`${error.message}\nElectron output: ${stderr}`);
   } finally {

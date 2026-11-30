@@ -20,27 +20,26 @@ const credential = (id = "A") => ({ accountId: id.toLowerCase().repeat(64), acce
 const service = options => createQuotaService({ readUsage: async () => usage, now: () => NOW, ...options });
 function buckets(document) { return document.command.data.groups.flatMap(group => group.buckets); }
 async function verifyCore() {
-  await check("real CLI /usage quota IDs, values and reset times survive mapping to all three rows", () => {
+  await check("real CLI /usage quota IDs, values and reset times survive mapping to both quota groups", () => {
     const result = parseUsageDocument(recorded, { now: Date.parse("2026-10-20T11:00:00Z") });
-    assert.deepEqual(result.groups.map(g => g.name), ["Gemini Models", "Claude and GPT Models", "Gemini 4 Argon"]);
+    assert.deepEqual(result.groups.map(g => g.name), ["Gemini Models", "Claude and GPT Models"]);
     const find = id => buckets(recorded).find(b => b.id === id);
-    for (const [groupIndex, role, id] of [[0,"primary","gemini-5h"],[0,"secondary","gemini-weekly"],[1,"primary","3p-5h"],[1,"secondary","3p-weekly"],[2,"secondary","gemini-argon-wtu-weekly"]]) {
+    for (const [groupIndex, role, id] of [[0,"primary","gemini-5h"],[0,"secondary","gemini-weekly"],[1,"primary","3p-5h"],[1,"secondary","3p-weekly"]]) {
       const raw = find(id), normalized = result.groups[groupIndex][role];
       assert.equal(normalized.remainingPercent, Math.round(raw.remaining_fraction * 10000) / 100);
       assert.equal(normalized.resetsAt, new Date(raw.reset_time).toISOString());
       assert.equal(Math.round((normalized.remainingPercent + normalized.usedPercent) * 100) / 100, 100);
     }
-    assert.equal(result.groups[2].primary, null); assert.equal(result.source, "agy-cli"); assert.equal(result.limitId, "google:all");
+    assert.equal(result.source, "agy-cli"); assert.equal(result.limitId, "google:all");
   });
-  await check("rounds user-reported 98.46/94.59 correctly and preserves independent Argon weekly quota", () => {
+  await check("rounds user-reported 98.46/94.59 correctly", () => {
     const d = structuredClone(usage); const bs = buckets(d);
     bs.find(b => b.id === "gemini-weekly").remaining_fraction = 0.9845516681671143;
     bs.find(b => b.id === "gemini-5h").remaining_fraction = 0.9459308385848999;
-    bs.find(b => b.id === "gemini-argon-wtu-weekly").remaining_fraction = 0.5186359882354736;
     const groups = parseUsageDocument(d, { now: NOW }).groups;
+    assert.equal(groups.length, 2);
     assert.equal(groups[0].secondary.remainingPercent, 98.46); assert.equal(groups[0].primary.remainingPercent, 94.59);
     assert.equal(groups[0].secondary.usedPercent, 1.54); assert.equal(groups[0].primary.usedPercent, 5.41);
-    assert.equal(groups[2].secondary.remainingPercent, 51.86); assert.equal(groups[2].primary, null);
   });
   await check("missing windows/groups remain missing, never read as zero or borrowed from another group", () => {
     const d = structuredClone(usage); d.command.data.groups = [d.command.data.groups[1]];
@@ -49,7 +48,7 @@ async function verifyCore() {
     assert.equal(groups[0].primary, null); assert.equal(groups[0].secondary, null);
     assert.ok(groups[1].primary);
   });
-  await check("omits optional Argon group when merged into Gemini Models and accepts epoch reset_time on unused 5h buckets", () => {
+  await check("only exposes Gemini Models and Claude and GPT Models and accepts epoch reset_time on unused 5h buckets", () => {
     const d = structuredClone(usage);
     d.command.data.groups = d.command.data.groups.slice(0, 2);
     const short3p = buckets(d).find(b => b.id === "3p-5h");
@@ -97,7 +96,7 @@ async function verifyCore() {
     let current = credential("A"), calls = 0;
     const s = service({ readCredential: async () => current, readUsage: async () => { calls++; return usage; } });
     const binding = { keychainAccount: "antigravity", accountId: current.accountId };
-    assert.equal((await s.getQuota(binding)).groups.length, 3); assert.equal(calls, 1);
+    assert.equal((await s.getQuota(binding)).groups.length, 2); assert.equal(calls, 1);
     // Expired access tokens are refreshed only by the official CLI; the panel never refreshes them.
     assert.equal(current.expiresAt, NOW - 1);
     current = credential("B"); await rejects(s.getQuota(binding), "ACCOUNT_CHANGED"); assert.equal(calls, 1);
@@ -120,7 +119,7 @@ async function verifyAccounts(root) {
     const panel = createAccountService({ selectSource: async () => selected, readToken, quotaService: service({ readCredential: readToken }) });
     await panel.configure(dir); await assert.rejects(fs.access(path.join(dir, "quota-cache.json")));
     await rejects(panel.getQuota(), "NOT_CONNECTED"); await panel.login();
-    assert.equal((await panel.getQuota()).groups.length, 3); await panel.configure(dir); assert.equal(await panel.hasSession(), true);
+    assert.equal((await panel.getQuota()).groups.length, 2); await panel.configure(dir); assert.equal(await panel.hasSession(), true);
     const text = await fs.readFile(path.join(dir, "agy-account.json"), "utf8");
     assert.ok(!text.includes("access_token") && !text.includes(current.accessToken));
     assert.equal((await fs.stat(path.join(dir, "agy-account.json"))).mode & 0o777, 0o600);
@@ -176,6 +175,6 @@ async function verifyStaging(root) {
 }
 (async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "google-quota-test-"));
-  try { await verifyCore(); await verifyAccounts(root); await verifySharedAuth(); await verifyStaging(root); console.log(`Verified ${checks} Google three-group/CLI/account/IPC/staging regression groups.`); }
+  try { await verifyCore(); await verifyAccounts(root); await verifySharedAuth(); await verifyStaging(root); console.log(`Verified ${checks} Google two-group/CLI/account/IPC/staging regression groups.`); }
   finally { await fs.rm(root, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

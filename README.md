@@ -253,11 +253,10 @@ OpenAI 未公開介面，改版即可能失效；失效時在齒輪裡重新登�
 
 ## Google 額度：圓球切換模型群組
 
-Google 維持原本面板尺寸與圓球，點擊圓球依序循環切換三組；群組名稱顯示在「使用節奏建議」與節奏狀態之間：
+Google 維持原本面板尺寸與圓球，點擊圓球依序循環切換兩組；群組名稱顯示在「使用節奏建議」與節奏狀態之間：
 
-- **Gemini Models**：5hr 與 weekly。
+- **Gemini Models**：5hr 與 weekly（含 Neon、Carbon、Argon、Hydrogen、Orchestrator、Flash）。
 - **Claude and GPT Models**：獨立的 5hr 與 weekly。
-- **Gemini 4 Argon**：獨立的 weekly；AGY 未提供的 5hr 顯示「未提供」。
 
 沿用原版的**已用**百分比（100 減去 AGY `/usage` 的剩餘比例，四捨五入為整數，與 Claude／Codex 一致）。
 兩個視窗顯示各自的重置倒數。切換僅選取現有資料，不額外查詢 AGY；記住上次選擇的群組。
@@ -265,7 +264,7 @@ Google 維持原本面板尺寸與圓球，點擊圓球依序循環切換三組�
 
 請先安裝並登入官方 AGY CLI（已用 1.4.3 驗證），再在齒輪設定按「連接本機 AGY」。
 App 用 macOS 鑰匙圈的 AGY 項目確認帳號，並呼叫本機
-`~/.local/bin/agy -p /usage --output-format json` 讀取三組數據。
+`~/.local/bin/agy -p /usage --output-format json` 讀取兩組數據。
 登入與憑證更新由 AGY 自己管理；面板不匯出、複製或寫入憑證。
 舊的網頁 API 快取會清除，不再把另一個額度範圍的數字當成 AGY 用量。
 

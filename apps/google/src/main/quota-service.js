@@ -18,8 +18,7 @@ const FIVE_HOUR_WINDOW_MINS = 300;
 const SEVEN_DAY_WINDOW_MINS = 10080;
 const QUOTA_GROUPS = Object.freeze([
   Object.freeze({ id: "gemini", label: "Gemini Models", shortId: "gemini-5h", weeklyId: "gemini-weekly" }),
-  Object.freeze({ id: "third-party", label: "Claude and GPT Models", shortId: "3p-5h", weeklyId: "3p-weekly" }),
-  Object.freeze({ id: "argon", label: "Gemini 4 Argon", shortId: null, weeklyId: "gemini-argon-wtu-weekly", optional: true })
+  Object.freeze({ id: "third-party", label: "Claude and GPT Models", shortId: "3p-5h", weeklyId: "3p-weekly" })
 ]);
 const quotaError = (message, code) => Object.assign(new Error(message), { code });
 function quotaGroup(id) {
@@ -127,16 +126,12 @@ function parseUsageDocument(document, { now = Date.now() } = {}) {
     return { remainingPercent, usedPercent: Math.round((100 - remainingPercent) * 100) / 100,
       windowDurationMins: duration, resetsAt };
   }
-  const groups = QUOTA_GROUPS
-    .map(group => ({
-      id: group.id,
-      name: group.label,
-      optional: group.optional === true,
-      primary: windowFor(group.shortId, FIVE_HOUR_WINDOW_MINS),
-      secondary: windowFor(group.weeklyId, SEVEN_DAY_WINDOW_MINS)
-    }))
-    .filter(group => !group.optional || group.primary || group.secondary)
-    .map(({ optional, ...group }) => group);
+  const groups = QUOTA_GROUPS.map(group => ({
+    id: group.id,
+    name: group.label,
+    primary: windowFor(group.shortId, FIVE_HOUR_WINDOW_MINS),
+    secondary: windowFor(group.weeklyId, SEVEN_DAY_WINDOW_MINS)
+  }));
   for (const group of groups) {
     group.paceAdvice = buildPaceAdvice({ ...group, limitId: `google:${group.id}` }, new Date(now).toISOString());
   }
