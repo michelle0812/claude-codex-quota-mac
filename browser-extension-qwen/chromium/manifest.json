@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Qwen 額度瀏覽器橋接",
-  "version": "0.2.3",
+  "version": "0.2.8",
   "description": "將目前 Qwen 帳號的用量傳回本機 Qwen 額度面板，不傳送登入憑證。",
   "permissions": ["storage", "alarms"],
   "host_permissions": ["https://chat.qwen.ai/*", "https://chat.qwen.com/*", "http://127.0.0.1/*"],

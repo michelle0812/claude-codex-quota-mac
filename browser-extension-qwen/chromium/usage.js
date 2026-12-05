@@ -9,6 +9,8 @@
 // 頁面剛載入或分頁閒置太久時讀到的 token 可能已失效，所以每次嘗試都重新讀 token，
 // 失敗就等一下再試，避免一次暫時性失敗就把面板打成「讀取失敗」。
 const quotaApi = chrome;
+const CHAT_ORIGIN = "https://chat.qwen.ai";
+const AUTH_ORIGIN = "https://auth.qwen.ai";
 const ENTITLEMENT_ORIGIN = "https://sg-entitlement.qwen.com";
 const QUERY = "biz_id=ai_qwen&chat_client=h5&device=pc&fr=pc&pr=qwen-i18n&la=zh-TW&tz=Asia%2FTaipei&wv=0.3.54";
 const WEEK_SECONDS = 604800;
@@ -17,15 +19,24 @@ const READY_DELAY_MS = 2500;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function getJson(url, token) {
+async function getJson(url, token, { withCookies = false } = {}) {
+  const headers = { Accept: "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, {
-    credentials: "omit", cache: "no-store",
-    headers: { Accept: "application/json", Authorization: `Bearer ${token}` }
+    credentials: withCookies ? "include" : "omit", cache: "no-store", redirect: "error", headers
   });
   let body;
-  try { body = await response.json(); } catch { throw new Error("non-json"); }
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  if (body?.success === false) throw new Error(body.errorCode || "success=false");
+  try { body = await response.json(); } catch {
+    throw new Error(response.ok ? "non-json" : `HTTP ${response.status} non-json`);
+  }
+  if (!response.ok || body?.success === false) {
+    const authCode = [body?.data?.code, body?.code, body?.errorCode].find(
+      value => typeof value === "string" && /^(Unauthorized|NOT_LOGIN)$/i.test(value)
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (authCode) throw new Error(authCode.toUpperCase() === "NOT_LOGIN" ? "NOT_LOGIN" : "Unauthorized");
+    throw new Error("success=false");
+  }
   return body;
 }
 
@@ -37,25 +48,36 @@ function tokenTtlSeconds() {
 }
 
 async function collectOnce() {
-  const raw = localStorage.getItem("token");
-  if (!raw || !raw.trim()) throw new Error("no token");
-  const token = raw.trim();
+  const token = localStorage.getItem("token")?.trim();
+  if (!token) throw new Error("no token");
   const ttl = tokenTtlSeconds();
   if (ttl !== null && ttl <= 5) throw new Error("token expired");
 
-  let auths;
-  try { auths = await getJson(`${location.origin}/api/v2/auths/`, token); }
-  catch (error) { throw new Error(`auths ${error.message}`); }
-  const email = auths?.data?.email;
-  const id = auths?.data?.id;
+  async function request(label, url, { withCookies = false } = {}) {
+    try { return await getJson(url, token, { withCookies }); }
+    catch (error) {
+      const detail = error instanceof TypeError ? "cors-or-network" : error.message;
+      throw new Error(`${label} ${detail}`);
+    }
+  }
+
+  // chat.qwen.ai 的官網帳號請求由獨立認證網域處理。
+  const usesDedicatedAuth = location.origin === CHAT_ORIGIN;
+  const authOrigin = usesDedicatedAuth ? AUTH_ORIGIN : location.origin;
+  const [auths, usage] = await Promise.allSettled([
+    request("auths", `${authOrigin}/api/v2/auths/`, { withCookies: usesDedicatedAuth }),
+    request("agent/usage", `${ENTITLEMENT_ORIGIN}/api/entitlement/agent/usage?${QUERY}`)
+  ]);
+  const failures = [auths, usage].filter(result => result.status === "rejected");
+  if (failures.length) throw new Error(failures.map(result => result.reason.message).join(" | "));
+
+  const email = auths.value?.data?.email;
+  const id = auths.value?.data?.id;
   if (typeof email !== "string" || id == null) throw new Error("auths no identity");
 
-  let usage;
-  try { usage = await getJson(`${ENTITLEMENT_ORIGIN}/api/entitlement/agent/usage?${QUERY}`, token); }
-  catch (error) { throw new Error(`agent/usage ${error.message}`); }
-  const data = usage?.data;
-  const remaining = Number(data?.remainingPercent);
-  const resetRaw = Number(data?.resetAt);
+  const data = usage.value?.data;
+  const remaining = Number(data?.remainingPercent ?? NaN);
+  const resetRaw = Number(data?.resetAt ?? NaN);
   if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100) throw new Error("agent/usage bad remainingPercent");
   if (!Number.isFinite(resetRaw) || resetRaw <= 0) throw new Error("agent/usage bad resetAt");
   const resetAt = resetRaw > 1e12 ? Math.floor(resetRaw / 1000) : Math.floor(resetRaw);
@@ -90,7 +112,7 @@ quotaApi.runtime.onMessage.addListener((message, _sender, reply) => {
   if (message.type !== "collect-usage") return false;
   collectUsage().then((snapshot) => reply({ snapshot }), (error) => reply({
     error: "usage-unavailable",
-    detail: String(error?.message || error).slice(0, 200)
+    detail: String(error?.message || error).slice(0, 300)
   }));
   return true;
 });

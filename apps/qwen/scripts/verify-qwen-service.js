@@ -57,7 +57,8 @@ async function postSnapshot(endpoint, secret, value) {
   const resetSec = nowSeconds() + 7 * 86400;
   // usageBody 可給陣列：依序回傳（模擬「先 NOT_LOGIN、重試後成功」）；最後一筆會一直重複。
   // setTimeout 換成立即執行，讓重試等待不拖慢測試。
-  function loadExtension({ token = SYNTH_TOKEN, authsBody, usageBody, usageJsonThrows = false, expireAt = null, stats = {} } = {}) {
+  function loadExtension({ token = SYNTH_TOKEN, authsBody, usageBody, usageJsonThrows = false, expireAt = null,
+    origin = "https://chat.qwen.ai", stats = {} } = {}) {
     let listener;
     const usageQueue = Array.isArray(usageBody) ? [...usageBody] : [usageBody];
     stats.usageCalls = 0;
@@ -65,12 +66,20 @@ async function postSnapshot(endpoint, secret, value) {
       chrome: { runtime: { onMessage: { addListener: (fn) => { listener = fn; } }, sendMessage: () => {} } },
       localStorage: { getItem: (key) => (key === "token" ? (typeof token === "function" ? token() : token)
         : key === "at_expire_time" ? (expireAt === null ? null : String(expireAt)) : null) },
-      location: { origin: "https://chat.qwen.ai", href: "https://chat.qwen.ai/" },
+      location: { origin },
       setTimeout: (fn) => setImmediate(fn),
       Date,
-      fetch: async (url) => {
-        if (url.endsWith("/api/v2/auths/")) return { ok: true, status: 200, json: async () => authsBody };
+      fetch: async (url, options) => {
+        if (url.endsWith("/api/v2/auths/")) {
+          const dedicatedAuth = origin === "https://chat.qwen.ai";
+          const authOrigin = dedicatedAuth ? "https://auth.qwen.ai" : origin;
+          assert.equal(url, `${authOrigin}/api/v2/auths/`);
+          assert.equal(options.headers.Authorization, `Bearer ${SYNTH_TOKEN}`);
+          assert.equal(options.credentials, dedicatedAuth ? "include" : "omit");
+          return { ok: true, status: 200, json: async () => authsBody };
+        }
         if (url.startsWith("https://sg-entitlement.qwen.com/api/entitlement/agent/usage")) {
+          assert.equal(options.credentials, "omit");
           stats.usageCalls += 1;
           if (usageJsonThrows) return { ok: true, status: 200, json: async () => { throw new Error("unexpected token"); } };
           const body = usageQueue.length > 1 ? usageQueue.shift() : usageQueue[0];
@@ -88,6 +97,8 @@ async function postSnapshot(endpoint, secret, value) {
     lowCredits: { agent: false, coder: false, deepresearch_normal: false, deepresearch_advanced: false, zeroCredits: false, warnCredits: false } } };
   const reply = await loadExtension({ authsBody: authsOk, usageBody: usageOk })();
   assert.equal(reply.error, undefined);
+  const legacyReply = await loadExtension({ origin: "https://chat.qwen.com", authsBody: authsOk, usageBody: usageOk })();
+  assert.deepEqual(JSON.parse(JSON.stringify(legacyReply)), JSON.parse(JSON.stringify(reply)));
   const ext = reply.snapshot;
   assert.deepEqual(Object.keys(ext).sort(), ["accountId", "email", "planType", "rateLimit"]);
   assert.equal(ext.email, "user@example.com");
@@ -118,6 +129,11 @@ async function postSnapshot(endpoint, secret, value) {
   assert.match(nonJson.detail, /^agent\/usage non-json \(/);
   const authsFail = await loadExtension({ authsBody: { success: false, errorCode: "NOT_LOGIN" }, usageBody: usageOk })();
   assert.match(authsFail.detail, /^auths NOT_LOGIN \(/);
+  const bothFail = await loadExtension({
+    authsBody: { success: false, data: { code: "Unauthorized", details: SYNTH_TOKEN } },
+    usageBody: notLoginBody
+  })();
+  assert.match(bothFail.detail, /^auths Unauthorized \| agent\/usage NOT_LOGIN \(/);
   // 頁面剛載入時第一次 NOT_LOGIN、重試後成功 → 回成功快照，不把面板打成失敗
   const recoverStats = {};
   const recovered = await loadExtension({ authsBody: authsOk, usageBody: [notLoginBody, notLoginBody, usageOk], stats: recoverStats })();
@@ -136,26 +152,34 @@ async function postSnapshot(endpoint, secret, value) {
   assert.equal(expiredStats.usageCalls, 0);
   // 回覆不再帶 href（網址可能含對話 ID）
   assert.equal("href" in notLogin, false);
-  for (const failed of [noToken, notLogin, nonJson, authsFail, expired]) {
+  for (const failed of [noToken, notLogin, nonJson, authsFail, bothFail, expired]) {
     assert.equal(JSON.stringify(failed).includes(SYNTH_TOKEN), false);
     assert.equal(JSON.stringify(failed).includes("user@example.com"), false);
   }
 
   // background.js：錯誤 POST 帶 detail、不送 href／token；sendMessage 失敗與空回覆不靜默
   const bgSource = require("node:fs").readFileSync(path.resolve(__dirname, "../../../browser-extension-qwen/chromium/background.js"), "utf8");
-  function loadBackground(sendMessageImpl, tabList = [{ id: 7, url: "https://chat.qwen.ai/" }]) {
+  function loadBackground(sendMessageImpl, tabList = [{ id: 7, url: "https://chat.qwen.ai/" }],
+    { alarm, bindings = { default: { endpoint: "http://127.0.0.1:9", secret: "s" } } } = {}) {
     const posts = [];
     const targets = [];
+    const scheduled = [];
     let msgListener;
+    let alarmListener;
     const chromeStub = {
-      runtime: { lastError: null, onMessage: { addListener: (fn) => { msgListener = fn; } } },
-      storage: { local: { get: (_key, cb) => cb({ bindings: { default: { endpoint: "http://127.0.0.1:9", secret: "s" } } }), set: (_v, cb) => cb() } },
+      runtime: { lastError: null, onMessage: { addListener: (fn) => { msgListener = fn; } },
+        onStartup: { addListener: () => {} }, onInstalled: { addListener: () => {} } },
+      storage: { local: { get: (_key, cb) => cb({ bindings }), set: (_v, cb) => cb() } },
       tabs: {
         query: (_q, cb) => cb(tabList),
         sendMessage: (id, _msg, cb) => { targets.push(id); sendMessageImpl(cb); },
         create: (_o, cb) => cb && cb()
       },
-      alarms: { create: () => {}, onAlarm: { addListener: () => {} } }
+      alarms: {
+        get: (name, cb) => { assert.equal(name, "quota-refresh"); cb(alarm); },
+        create: (name, options) => { scheduled.push([name, options.periodInMinutes]); },
+        onAlarm: { addListener: (fn) => { alarmListener = fn; } }
+      }
     };
     const sandbox = { chrome: chromeStub, URL, AbortSignal, console,
       fetch: async (url, options) => { posts.push({ url, body: options.body }); return { ok: true }; } };
@@ -164,6 +188,11 @@ async function postSnapshot(endpoint, secret, value) {
     return {
       posts,
       targets,
+      scheduled,
+      fireAlarm: async () => {
+        alarmListener({ name: "quota-refresh" });
+        await new Promise((resolve) => setImmediate(resolve));
+      },
       trigger: async (tabId = 7) => {
         msgListener({ type: "usage-ready" }, { tab: { id: tabId }, url: "https://chat.qwen.ai/" }, () => {});
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -195,6 +224,14 @@ async function postSnapshot(endpoint, secret, value) {
     rateLimit: { primary_window: null, secondary_window: { used_percent: 32, limit_window_seconds: 604800, reset_at: 1796000000 } } } }));
   await bgOk.trigger();
   assert.equal(JSON.parse(bgOk.posts[0].body).rateLimit.secondary_window.used_percent, 32);
+  assert.deepEqual(bgOk.scheduled, [["quota-refresh", 3]]);
+  await bgOk.fireAlarm();
+  assert.equal(bgOk.posts.length, 2);
+  const bgWithAlarm = loadBackground((cb) => cb({}), undefined, { alarm: { name: "quota-refresh" } });
+  const bgUnpaired = loadBackground((cb) => cb({}), undefined, { bindings: {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(bgWithAlarm.scheduled, []);
+  assert.deepEqual(bgUnpaired.scheduled, []);
   // 觸發分頁不在清單時：挑最近使用且未被丟棄的分頁，不挑沉睡的舊分頁
   const bgPick = loadBackground((cb) => cb({}), [
     { id: 1, url: "https://chat.qwen.ai/", lastAccessed: 1000, discarded: false },

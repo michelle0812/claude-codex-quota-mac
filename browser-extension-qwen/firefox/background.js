@@ -1,5 +1,6 @@
 "use strict";
 const api = chrome;
+const REFRESH_ALARM = "quota-refresh";
 const invoke = (object, method, ...args) => new Promise((resolve, reject) => {
   object[method](...args, (value) => {
     const error = api.runtime.lastError;
@@ -7,6 +8,17 @@ const invoke = (object, method, ...args) => new Promise((resolve, reject) => {
   });
 });
 let busy = false;
+
+function scheduleRefresh() {
+  return api.alarms.create(REFRESH_ALARM, { periodInMinutes: 3 });
+}
+
+async function restoreRefresh() {
+  const { bindings = {} } = await invoke(api.storage.local, "get", "bindings");
+  if (!Object.keys(bindings).length || await invoke(api.alarms, "get", REFRESH_ALARM)) return;
+  await scheduleRefresh();
+}
+
 async function publishAll(preferredTab) {
   if (busy) return;
   busy = true;
@@ -58,7 +70,7 @@ api.runtime.onMessage.addListener((message, sender, reply) => {
       bindings[message.profile] = { endpoint: url.origin, secret: message.secret };
       await invoke(api.storage.local, "set", { bindings });
       await invoke(api.tabs, "create", { url: "https://chat.qwen.ai/" });
-      api.alarms.create("quota-refresh", { periodInMinutes: 3 });
+      await scheduleRefresh();
       reply({ ok: true });
     })().catch(() => reply({ ok: false }));
     return true;
@@ -70,5 +82,9 @@ api.runtime.onMessage.addListener((message, sender, reply) => {
   return false;
 });
 api.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "quota-refresh") publishAll().catch(() => {});
+  if (alarm.name === REFRESH_ALARM) publishAll().catch(() => {});
 });
+// Extension reloads can clear alarms while existing pairings remain in storage.
+api.runtime.onStartup?.addListener(() => restoreRefresh().catch(() => {}));
+api.runtime.onInstalled?.addListener(() => restoreRefresh().catch(() => {}));
+restoreRefresh().catch(() => {});

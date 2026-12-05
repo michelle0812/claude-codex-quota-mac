@@ -100,9 +100,7 @@ UI 測試使用隔離資料目錄、合成憑證及模擬回應，不存取真�
 
 ### Qwen 額度（v1.3.3 起提供）
 
-Qwen **沒有給 CLI 憑證用的用量 API**：`api.qwen.ai` 路由圖只有模型 gateway，
-`auth.qwen.ai` 只有 OAuth 四條路由；本機 `~/.qwen/subscription_credentials.json` 的 token
-打 chat.qwen.ai 網頁 API 一律 401。Qwen Code 每週額度在 `sg-entitlement.qwen.com` 的
+Qwen 的 CLI 憑證無法查詢網頁訂閱的每週額度。Qwen Code 每週額度在 `sg-entitlement.qwen.com` 的
 entitlement endpoint，只認**網頁登入 token**（chat.qwen.ai 的 `localStorage.token`）；
 而 Google 登入會擋 Electron 內嵌瀏覽器。
 因此 Qwen 額度採**瀏覽器橋接**（與 Codex 的「瀏覽器登入」同款架構）：
@@ -119,6 +117,13 @@ entitlement endpoint，只認**網頁登入 token**（chat.qwen.ai 的 `localSto
 顯示訂閱每週 credits 的已用比例與**整窗重置**倒數（非滾動釋出），並依重置時間計算使用節奏。
 面板綁定首次快照的帳號；瀏覽器換帳號會拒絕新資料直到重新連線。
 entitlement 為未公開介面，改版可能失效；失效時面板顯示錯誤，不偽裝用量。
+
+已在另一台主機維護 Qwen 額度橋接器時，可讓面板透過 SSH 讀取該主機的
+`~/.cache/qwen-usage.json`。在面板的使用者資料目錄（主面板預設為
+`~/Library/Application Support/qwen-quota-mac/`）新增 `remote-quota-source.json`，
+填入 `host`（已驗證主機金鑰且支援免互動登入的 SSH 別名）與 `accountId`
+（也可從同目錄的 `browser-usage-settings.json` 取得已綁定帳號的 `account.accountId`）。
+重開面板後生效。遠端快照須符合綁定帳號，且更新時間須在 10 分鐘內。
 
 ```sh
 npm run install:qwen

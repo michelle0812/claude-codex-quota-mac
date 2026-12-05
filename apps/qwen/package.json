@@ -1,6 +1,6 @@
 {
   "name": "qwen-quota-mac",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "macOS Qwen 帳號用量圓球面板，顯示 Qwen Code 每週 credits 用量與重置時間。",
   "main": "src/main/main.js",
   "author": "michelle0812",
