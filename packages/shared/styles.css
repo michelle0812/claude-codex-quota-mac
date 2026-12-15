@@ -63,8 +63,6 @@ button {
     rgba(18, 20, 18, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 18px;
-  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(22px);
   -webkit-app-region: drag;
 }
 
@@ -73,8 +71,12 @@ button {
   inset: auto -40px -80px -40px;
   height: 150px;
   pointer-events: none;
-  background: linear-gradient(90deg, rgba(63, 185, 112, 0.18), rgba(255, 198, 77, 0.16), rgba(255, 91, 91, 0.14));
-  filter: blur(26px);
+  background: radial-gradient(
+    ellipse at 50% 60%,
+    rgba(63, 185, 112, 0.16) 0%,
+    rgba(255, 198, 77, 0.12) 45%,
+    rgba(255, 91, 91, 0) 75%
+  );
 }
 
 .ambient-b {
@@ -320,12 +322,18 @@ body[data-state="danger"] .liquid-fill {
   height: 28px;
   border-radius: 45%;
   background: rgba(255, 255, 255, 0.22);
-  animation: wave 5s linear infinite;
 }
 
 .wave-two {
   top: -10px;
   opacity: 0.5;
+}
+
+body[data-liquid-wave="on"] .wave {
+  animation: wave 5s linear infinite;
+}
+
+body[data-liquid-wave="on"] .wave-two {
   animation-duration: 7s;
   animation-direction: reverse;
 }
@@ -821,13 +829,11 @@ body[data-state="danger"] .liquid-fill {
 @keyframes signal-breathe {
   0%,
   100% {
-    opacity: 0.58;
-    box-shadow: 0 0 4px rgba(255, 209, 102, 0.28);
+    opacity: 0.52;
   }
 
   50% {
     opacity: 1;
-    box-shadow: 0 0 13px rgba(255, 209, 102, 0.78);
   }
 }
 

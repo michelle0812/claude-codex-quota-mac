@@ -52,7 +52,8 @@ const state = {
   compactTheme: "glass",
   signalSettings: {
     recentFastBreathMs: 4000,
-    criticalBlinkMs: 3000
+    criticalBlinkMs: 3000,
+    liquidWaveAnimation: false
   },
   resizing: null,
   moving: null,
@@ -626,12 +627,14 @@ function renderSignalSettings(settings) {
   state.signalSettings = normalizeSignalSettings(settings);
   document.documentElement.style.setProperty("--signal-recent-fast-cycle", `${state.signalSettings.recentFastBreathMs}ms`);
   document.documentElement.style.setProperty("--signal-critical-cycle", `${state.signalSettings.criticalBlinkMs}ms`);
+  els.body.dataset.liquidWave = state.signalSettings.liquidWaveAnimation ? "on" : "off";
 }
 
 function normalizeSignalSettings(settings) {
   return {
     recentFastBreathMs: clampSignalMs(settings?.recentFastBreathMs, 4000),
-    criticalBlinkMs: clampSignalMs(settings?.criticalBlinkMs, 3000)
+    criticalBlinkMs: clampSignalMs(settings?.criticalBlinkMs, 3000),
+    liquidWaveAnimation: Boolean(settings?.liquidWaveAnimation)
   };
 }
 

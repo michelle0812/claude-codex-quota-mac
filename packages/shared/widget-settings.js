@@ -2,6 +2,7 @@ const DEFAULT_WIDGET_SETTINGS = Object.freeze({
   recentFastBreathMs: 4000,
   criticalBlinkMs: 3000,
   quotaRefreshMs: 3 * 60 * 1000,
+  liquidWaveAnimation: false,
   autoUpdateCheck: true
 });
 
@@ -10,6 +11,10 @@ function normalizeWidgetSettings(settings) {
     recentFastBreathMs: clampSignalMs(settings?.recentFastBreathMs, DEFAULT_WIDGET_SETTINGS.recentFastBreathMs),
     criticalBlinkMs: clampSignalMs(settings?.criticalBlinkMs, DEFAULT_WIDGET_SETTINGS.criticalBlinkMs),
     quotaRefreshMs: clampQuotaRefreshMs(settings?.quotaRefreshMs, DEFAULT_WIDGET_SETTINGS.quotaRefreshMs),
+    liquidWaveAnimation:
+      settings?.liquidWaveAnimation === undefined
+        ? DEFAULT_WIDGET_SETTINGS.liquidWaveAnimation
+        : Boolean(settings.liquidWaveAnimation),
     autoUpdateCheck:
       settings?.autoUpdateCheck === undefined
         ? DEFAULT_WIDGET_SETTINGS.autoUpdateCheck

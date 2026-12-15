@@ -13,6 +13,9 @@ const migrated = normalizeWidgetSettings({
 });
 assert.equal(migrated.autoUpdateCheck, true);
 assert.equal(normalizeWidgetSettings({ autoUpdateCheck: false }).autoUpdateCheck, false);
+assert.equal(DEFAULT_WIDGET_SETTINGS.liquidWaveAnimation, false);
+assert.equal(migrated.liquidWaveAnimation, false);
+assert.equal(normalizeWidgetSettings({ liquidWaveAnimation: true }).liquidWaveAnimation, true);
 
 // Dock 圖示開關已移除（一律不顯示）：舊設定檔裡的 showInDock 要被丟掉，不能再被讀回來。
 assert.equal("showInDock" in DEFAULT_WIDGET_SETTINGS, false);
@@ -22,6 +25,9 @@ assert.equal("showInDock" in normalizeWidgetSettings({ showInDock: true, autoUpd
 const repoRoot = path.resolve(__dirname, "..", "..");
 const settingsHtml = fs.readFileSync(path.join(repoRoot, "packages", "shared", "settings.html"), "utf8");
 assert.equal(/showInDock|Dock/.test(settingsHtml), false, "settings.html 不應再提到 Dock");
+assert.equal(/liquidWaveAnimationInput/.test(settingsHtml), true, "settings.html 應包含水球波浪動畫開關");
+const googleSettingsHtml = fs.readFileSync(path.join(repoRoot, "apps", "google", "src", "renderer", "settings.html"), "utf8");
+assert.equal(/id="liquidWave"/.test(googleSettingsHtml), true, "google settings.html 應包含水球波浪動畫開關");
 for (const appName of ["claude", "codex", "google"]) {
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "apps", appName, "package.json"), "utf8"));
   assert.equal(pkg.build?.mac?.extendInfo?.LSUIElement, true, `${appName}: build.mac.extendInfo.LSUIElement 必須是 true`);

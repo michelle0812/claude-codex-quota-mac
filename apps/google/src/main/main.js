@@ -51,7 +51,7 @@ startQuotaWidget({
   readQuota: () => accountService.getQuota(),
   panelNameHtmlPath: path.join(__dirname, "../shared-gen/panel-name.html"),
   settingsWindowTitle: profile.name ? `小工具設定 · ${profile.name}` : undefined,
-  settingsWindowSize: { width: 390, height: 380 },
+  settingsWindowSize: { width: 390, height: 495 },
   rendererQuery: profile.name || profile.accent || !isDefaultProfile
     ? { name: profile.name, accent: profile.accent, extra: !isDefaultProfile }
     : undefined,

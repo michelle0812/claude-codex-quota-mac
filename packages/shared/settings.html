@@ -11,7 +11,7 @@
     <main class="settings-shell">
       <header>
         <h1>小工具設定</h1>
-        <p id="statusText">時間設定需按「儲存」；「自動檢查更新」開關會立即套用</p>
+        <p id="statusText">時間設定需按「儲存」；下方開關切換後會立即套用</p>
       </header>
 
       <section class="field">
@@ -36,6 +36,17 @@
           <input id="quotaRefreshRange" type="range" min="1" max="30" step="1" />
           <input id="quotaRefreshInput" type="number" min="1" max="30" step="1" />
         </div>
+      </section>
+
+      <section class="field toggle-field">
+        <div class="toggle-copy">
+          <label for="liquidWaveAnimationInput">水球波浪動畫</label>
+          <p>展開面板時讓水球表面持續波動。關閉可顯著降低背景 GPU 負載，切換後立即套用。</p>
+        </div>
+        <label class="switch" aria-label="水球波浪動畫">
+          <input id="liquidWaveAnimationInput" type="checkbox" />
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
       </section>
 
       <section class="field toggle-field">

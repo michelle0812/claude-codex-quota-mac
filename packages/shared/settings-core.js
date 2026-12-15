@@ -12,6 +12,7 @@ const DEFAULTS = {
   recentFastBreathMs: 4000,
   criticalBlinkMs: 3000,
   quotaRefreshMs: 3 * 60 * 1000,
+  liquidWaveAnimation: false,
   autoUpdateCheck: true
 };
 
@@ -23,6 +24,7 @@ const els = {
   criticalInput: document.getElementById("criticalInput"),
   quotaRefreshRange: document.getElementById("quotaRefreshRange"),
   quotaRefreshInput: document.getElementById("quotaRefreshInput"),
+  liquidWaveAnimationInput: document.getElementById("liquidWaveAnimationInput"),
   autoUpdateCheckInput: document.getElementById("autoUpdateCheckInput"),
   resetBtn: document.getElementById("resetBtn"),
   saveBtn: document.getElementById("saveBtn"),
@@ -69,6 +71,7 @@ function renderSettings(settings = DEFAULTS) {
   setPair(els.recentFastRange, els.recentFastInput, secondsFromMs(settings.recentFastBreathMs, DEFAULTS.recentFastBreathMs));
   setPair(els.criticalRange, els.criticalInput, secondsFromMs(settings.criticalBlinkMs, DEFAULTS.criticalBlinkMs));
   setPair(els.quotaRefreshRange, els.quotaRefreshInput, minutesFromMs(settings.quotaRefreshMs, DEFAULTS.quotaRefreshMs));
+  els.liquidWaveAnimationInput.checked = settings.liquidWaveAnimation ?? DEFAULTS.liquidWaveAnimation;
   els.autoUpdateCheckInput.checked = settings.autoUpdateCheck ?? DEFAULTS.autoUpdateCheck;
 }
 
@@ -77,6 +80,7 @@ function readSettings() {
     recentFastBreathMs: msFromSeconds(els.recentFastInput.value, DEFAULTS.recentFastBreathMs),
     criticalBlinkMs: msFromSeconds(els.criticalInput.value, DEFAULTS.criticalBlinkMs),
     quotaRefreshMs: msFromMinutes(els.quotaRefreshInput.value, DEFAULTS.quotaRefreshMs),
+    liquidWaveAnimation: els.liquidWaveAnimationInput.checked,
     autoUpdateCheck: els.autoUpdateCheckInput.checked
   };
 }
@@ -282,6 +286,7 @@ bindPair(els.criticalRange, els.criticalInput);
 bindPair(els.quotaRefreshRange, els.quotaRefreshInput);
 els.saveBtn.addEventListener("click", () => saveSettings(true).catch(showError));
 els.resetBtn.addEventListener("click", () => resetSettings().catch(showError));
+els.liquidWaveAnimationInput.addEventListener("change", () => saveSettings().catch(showError));
 els.autoUpdateCheckInput.addEventListener("change", () => saveSettings().catch(showError));
 window.quotaBridge.onSignalSettingsChanged(renderSettings);
 window.quotaBridge.getSignalSettings().then(renderSettings).catch(showError);

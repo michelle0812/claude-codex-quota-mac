@@ -380,7 +380,8 @@ function createWindow() {
   });
 
   mainWindow = window;
-  window.setHasShadow(!isCompactMode);
+  // 透明視窗在 macOS 開系統陰影會逼 WindowServer 每幀重算輪廓，一律關閉以降低 GPU 合成負載。
+  window.setHasShadow(false);
 
   window.webContents.on("did-finish-load", () => {
     window.webContents.send("quota:changed", quotaStore.getState());
@@ -852,7 +853,7 @@ function setCompactMode(value) {
   isCompactMode = Boolean(value);
   const window = getLiveWindow();
   if (window) {
-    window.setHasShadow(!isCompactMode);
+    window.setHasShadow(false);
     window.setSkipTaskbar(isCompactMode);
     if (isCompactMode) {
       setCompactTopStrip(false);
