@@ -3,7 +3,8 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { DEFAULT_TOKEN_FILE, QUOTA_GROUPS, quotaGroup, readCredential, createQuotaService } = require("./quota-service");
+const { DEFAULT_TOKEN_FILE, QUOTA_GROUPS, KEYCHAIN_ACCOUNTS, quotaGroup, readCredential, readLocalKeychainCredential,
+  createQuotaService } = require("./quota-service");
 
 // Only an explicitly selected file or exact AGY Keychain entry is read. Never
 // export credentials, search unrelated entries, refresh, or change AGY login.
@@ -33,7 +34,7 @@ function createAccountService({ selectSource, selectFile, readToken = readCreden
         const hasIdentity = typeof data.accountId === "string" && /^[a-f0-9]{64}$/.test(data.accountId);
         if (data.version !== 1 || !((data.tokenFile === null && keychainAccount === null && data.accountId === null)
           || (typeof data.tokenFile === "string" && path.isAbsolute(data.tokenFile) && keychainAccount === null && hasIdentity)
-          || (data.tokenFile === null && keychainAccount === "antigravity" && hasIdentity))) {
+          || (data.tokenFile === null && KEYCHAIN_ACCOUNTS.includes(keychainAccount) && hasIdentity))) {
           throw new Error("invalid account configuration");
         }
         binding = { version: 1, tokenFile: data.tokenFile, keychainAccount, accountId: data.accountId, group: data.group };
@@ -72,9 +73,15 @@ function createAccountService({ selectSource, selectFile, readToken = readCreden
       if (!selected) return { cancelled: true };
       if (selected.type !== "file" && selected.type !== "keychain") throw new Error("AGY 登入來源無效。");
       if (selected.type === "file" && (typeof selected.path !== "string" || !selected.path)) throw new Error("AGY 憑證路徑無效。");
-      const next = { ...binding, tokenFile: selected.type === "file" ? path.resolve(selected.path) : null,
-        keychainAccount: selected.type === "keychain" ? "antigravity" : null };
-      const credential = await readToken(sourceFor(next));
+      if (selected.type === "keychain" && selected.account !== undefined && !KEYCHAIN_ACCOUNTS.includes(selected.account)) {
+        throw new Error("AGY 鑰匙圈來源無效。");
+      }
+      const next = { ...binding, tokenFile: selected.type === "file" ? path.resolve(selected.path) : null, keychainAccount: null };
+      // No explicit account means "the local AGY login", which may be the
+      // unified entry or the legacy one. Bind whichever actually answered.
+      const local = selected.type === "keychain" && selected.account === undefined ? await readLocalKeychainCredential({ readToken }) : null;
+      next.keychainAccount = local ? local.keychainAccount : selected.type === "keychain" ? selected.account : null;
+      const credential = local ? local.credential : await readToken(sourceFor(next));
       await save({ ...next, accountId: credential.accountId });
       return { email: credential.email };
     },

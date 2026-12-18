@@ -1,11 +1,12 @@
 "use strict";
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
-const { readCredential, parseUsageDocument, readUsageJson, createQuotaService } = require("../src/main/quota-service");
+const { KEYCHAIN_ACCOUNTS, readCredential, readLocalKeychainCredential, parseUsageDocument, readUsageJson, createQuotaService } = require("../src/main/quota-service");
 const { createAccountService } = require("../src/main/agy-account-service");
 const { stageGoogleApp } = require("../../../scripts/install-google-app");
 const usage = require("./fixtures/usage.json");
@@ -18,6 +19,29 @@ const jwt = claims => `header.${Buffer.from(JSON.stringify(claims)).toString("ba
 const stored = (id = "A", token = `access-${id}`) => ({ token: { access_token: token, refresh_token: `refresh-${id}`, expiry: "2030-01-01T01:00:00Z" }, id_token: jwt({ sub: id, email: `${id}@example.test` }) });
 const credential = (id = "A") => ({ accountId: id.toLowerCase().repeat(64), accessToken: `access-${id}`, expiresAt: NOW - 1, email: `${id}@example.test` });
 const service = options => createQuotaService({ readUsage: async () => usage, now: () => NOW, ...options });
+const accountIdFor = identity => crypto.createHash("sha256").update(identity).digest("hex");
+const envelope = value => "go-keyring-base64:" + Buffer.from(JSON.stringify(value)).toString("base64");
+const UNIFIED_EXPIRY = "2030-01-01T01:00:00.123456+08:00";
+const unifiedStored = (email = "unified@example.test") => ({
+  token: { access_token: "access-unified", token_type: "Bearer", refresh_token: "refresh-unified", expiry: UNIFIED_EXPIRY },
+  auth_method: "consumer", unified: true, id_token_email: email
+});
+const missing = () => Object.assign(new Error("no such Keychain item"), { code: "CREDENTIAL_MISSING" });
+const invalid = () => Object.assign(new Error("corrupt Keychain envelope"), { code: "INVALID_CREDENTIAL" });
+const unifiedCredential = { accountId: accountIdFor("email:unified@example.test"), accessToken: "access-unified", expiresAt: Date.parse(UNIFIED_EXPIRY), email: "unified@example.test" };
+const legacyCredential = { accountId: accountIdFor("sub:legacy"), accessToken: "access-legacy", expiresAt: NOW - 1, email: "legacy@example.test" };
+// Synthetic Keychain stub: every read is injected, the real macOS Keychain is never touched.
+function keychainStub({ unified, legacy, file } = {}) {
+  const calls = [];
+  return { calls, readToken: async source => {
+    if (typeof source === "string") { calls.push("file"); return file; }
+    calls.push(source.account);
+    const value = source.account === "antigravity-unified" ? unified : legacy;
+    if (value instanceof Error) throw value;
+    if (!value) throw missing();
+    return value;
+  } };
+}
 function buckets(document) { return document.command.data.groups.flatMap(group => group.buckets); }
 async function verifyCore() {
   await check("real CLI /usage quota IDs, values and reset times survive mapping to both quota groups", () => {
@@ -92,6 +116,50 @@ async function verifyCore() {
     await rejects(readCredential({ type: "keychain", account: "another" }), "INVALID_CREDENTIAL");
     await rejects(readCredential({ type: "keychain", account: "antigravity" }, { runCommand: async () => { throw Error("secret"); } }), "CREDENTIAL_MISSING");
   });
+  await check("unified AGY 1.6 entry without id_token yields email, microsecond expiry and a rotation-stable identity", async () => {
+    let call;
+    const result = await readCredential({ type: "keychain", account: "antigravity-unified" }, { runCommand: async (...args) => { call = args; return { stdout: envelope(unifiedStored()) }; } });
+    assert.equal(call[0], "/usr/bin/security");
+    assert.deepEqual(call[1], ["find-generic-password", "-s", "gemini", "-a", "antigravity-unified", "-w"]);
+    assert.equal(call[2].timeout, 30000); assert.equal(call[2].maxBuffer, 1024 * 1024);
+    assert.equal(result.email, "unified@example.test"); assert.equal(result.accessToken, "access-unified");
+    assert.equal(result.expiresAt, Date.parse("2029-12-31T17:00:00.123Z"));
+    assert.equal(result.accountId, accountIdFor("email:unified@example.test"));
+    const rotated = unifiedStored(); rotated.token.refresh_token = "refresh-unified-rotated";
+    const second = await readCredential({ type: "keychain", account: "antigravity-unified" }, { runCommand: async () => ({ stdout: envelope(rotated) }) });
+    assert.equal(second.accountId, result.accountId);
+    const padded = await readCredential({ type: "keychain", account: "antigravity-unified" }, { runCommand: async () => ({ stdout: envelope(unifiedStored("  unified@example.test  ")) }) });
+    assert.equal(padded.email, "unified@example.test"); assert.equal(padded.accountId, result.accountId);
+    const withJwt = { ...unifiedStored("stored@example.test"), id_token: jwt({ sub: "jwt-subject", email: "jwt@example.test" }) };
+    const jwtWins = await readCredential({ type: "keychain", account: "antigravity-unified" }, { runCommand: async () => ({ stdout: envelope(withJwt) }) });
+    assert.equal(jwtWins.email, "jwt@example.test"); assert.equal(jwtWins.accountId, accountIdFor("sub:jwt-subject"));
+  });
+  await check("legacy antigravity JWT entry still reads and only whitelisted Keychain accounts are accepted", async () => {
+    let call;
+    const result = await readCredential({ type: "keychain", account: "antigravity" }, { runCommand: async (...args) => { call = args; return { stdout: envelope(stored("legacy", "access-legacy")) }; } });
+    assert.deepEqual(call[1], ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"]);
+    assert.equal(result.email, "legacy@example.test"); assert.equal(result.accountId, accountIdFor("sub:legacy"));
+    assert.deepEqual(KEYCHAIN_ACCOUNTS, ["antigravity-unified", "antigravity"]); assert.ok(Object.isFrozen(KEYCHAIN_ACCOUNTS));
+    for (const account of ["another", "antigravity-unified-old", "", undefined]) {
+      await rejects(readCredential({ type: "keychain", account }, { runCommand: async () => { throw Error("must not reach the Keychain"); } }), "INVALID_CREDENTIAL");
+    }
+    await rejects(readCredential({ type: "file", account: "antigravity" }), "INVALID_CREDENTIAL");
+    await rejects(readCredential({ type: "keychain", account: "antigravity-unified" }, { runCommand: async () => { throw Error("secret transport detail"); } }), "CREDENTIAL_MISSING");
+  });
+  await check("local Keychain lookup prefers unified and falls back only on CREDENTIAL_MISSING", async () => {
+    const both = keychainStub({ unified: unifiedCredential, legacy: legacyCredential });
+    assert.deepEqual(await readLocalKeychainCredential({ readToken: both.readToken }), { keychainAccount: "antigravity-unified", credential: unifiedCredential });
+    assert.deepEqual(both.calls, ["antigravity-unified"]);
+    const fallback = keychainStub({ unified: missing(), legacy: legacyCredential });
+    assert.deepEqual(await readLocalKeychainCredential({ readToken: fallback.readToken }), { keychainAccount: "antigravity", credential: legacyCredential });
+    assert.deepEqual(fallback.calls, ["antigravity-unified", "antigravity"]);
+    const corrupt = keychainStub({ unified: invalid(), legacy: legacyCredential });
+    await rejects(readLocalKeychainCredential({ readToken: corrupt.readToken }), "INVALID_CREDENTIAL");
+    assert.deepEqual(corrupt.calls, ["antigravity-unified"]);
+    const absent = keychainStub({});
+    await rejects(readLocalKeychainCredential({ readToken: absent.readToken }), "CREDENTIAL_MISSING");
+    assert.deepEqual(absent.calls, ["antigravity-unified", "antigravity"]);
+  });
   await check("pinned identity checked before and after CLI execution; no other-account data can escape", async () => {
     let current = credential("A"), calls = 0;
     const s = service({ readCredential: async () => current, readUsage: async () => { calls++; return usage; } });
@@ -108,6 +176,21 @@ async function verifyCore() {
   await check("legacy file binding must match the local AGY account", async () => {
     const s = service({ readCredential: async source => typeof source === "string" ? credential("A") : credential("B") });
     await rejects(s.getQuota({ tokenFile: "/test/A", accountId: credential("A").accountId }), "ACCOUNT_CHANGED");
+  });
+  await check("legacy file binding matches the local account whether unified hits or the lookup falls back to antigravity", async () => {
+    const tokenFile = "/test/synthetic-agy-token";
+    const unifiedHit = keychainStub({ unified: unifiedCredential, legacy: legacyCredential, file: unifiedCredential });
+    const matched = await service({ readCredential: unifiedHit.readToken }).getQuota({ tokenFile, accountId: unifiedCredential.accountId });
+    assert.equal(matched.account.email, "unified@example.test");
+    assert.deepEqual(unifiedHit.calls, ["file", "antigravity-unified", "file", "antigravity-unified"]);
+    const unifiedOther = keychainStub({ unified: legacyCredential, legacy: legacyCredential, file: unifiedCredential });
+    await rejects(service({ readCredential: unifiedOther.readToken }).getQuota({ tokenFile, accountId: unifiedCredential.accountId }), "ACCOUNT_CHANGED");
+    const legacyHit = keychainStub({ unified: missing(), legacy: legacyCredential, file: legacyCredential });
+    const fellBack = await service({ readCredential: legacyHit.readToken }).getQuota({ tokenFile, accountId: legacyCredential.accountId });
+    assert.equal(fellBack.account.email, "legacy@example.test");
+    assert.deepEqual(legacyHit.calls, ["file", "antigravity-unified", "antigravity", "file", "antigravity-unified", "antigravity"]);
+    const legacyOther = keychainStub({ unified: missing(), legacy: legacyCredential, file: unifiedCredential });
+    await rejects(service({ readCredential: legacyOther.readToken }).getQuota({ tokenFile, accountId: unifiedCredential.accountId }), "ACCOUNT_CHANGED");
   });
 }
 async function verifyAccounts(root) {
@@ -138,6 +221,71 @@ async function verifyAccounts(root) {
     }
     await fs.writeFile(file, JSON.stringify({ quota: { account: { id: current.accountId }, source: "agy-cli", limitId: "google:all" } }));
     await panel.configure(dir); await fs.access(file);
+  });
+  await check("login binds the unified AGY 1.6 entry first, persists it and reloads it through configure()", async () => {
+    const dir = path.join(root, "unified-panel"), stub = keychainStub({ unified: unifiedCredential, legacy: legacyCredential });
+    const panel = createAccountService({ selectSource: async () => ({ type: "keychain" }), readToken: stub.readToken, quotaService: service({ readCredential: stub.readToken }) });
+    await panel.configure(dir);
+    assert.deepEqual(await panel.login(), { email: "unified@example.test" });
+    assert.deepEqual(stub.calls, ["antigravity-unified"]);
+    const file = path.join(dir, "agy-account.json"), saved = JSON.parse(await fs.readFile(file, "utf8"));
+    assert.equal(saved.keychainAccount, "antigravity-unified"); assert.equal(saved.tokenFile, null);
+    assert.equal(saved.accountId, unifiedCredential.accountId);
+    assert.ok(!JSON.stringify(saved).includes(unifiedCredential.accessToken));
+    assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+    await panel.configure(dir);
+    assert.equal(await panel.hasSession(), true);
+    assert.equal((await panel.getOptions()).email, "unified@example.test");
+    assert.equal((await panel.getQuota()).account.email, "unified@example.test");
+  });
+  await check("login falls back to the legacy antigravity entry when the unified one is missing", async () => {
+    const dir = path.join(root, "legacy-fallback-panel"), stub = keychainStub({ unified: missing(), legacy: legacyCredential });
+    const panel = createAccountService({ selectSource: async () => ({ type: "keychain" }), readToken: stub.readToken, quotaService: service({ readCredential: stub.readToken }) });
+    await panel.configure(dir);
+    assert.deepEqual(await panel.login(), { email: "legacy@example.test" });
+    assert.deepEqual(stub.calls, ["antigravity-unified", "antigravity"]);
+    const saved = JSON.parse(await fs.readFile(path.join(dir, "agy-account.json"), "utf8"));
+    assert.equal(saved.keychainAccount, "antigravity"); assert.equal(saved.accountId, legacyCredential.accountId);
+    await panel.configure(dir);
+    assert.equal(await panel.hasSession(), true);
+    assert.equal((await panel.getOptions()).email, "legacy@example.test");
+    assert.equal((await panel.getQuota()).account.email, "legacy@example.test");
+  });
+  await check("a corrupt unified entry fails login instead of silently binding the legacy account", async () => {
+    const dir = path.join(root, "unified-invalid-panel"), stub = keychainStub({ unified: invalid(), legacy: legacyCredential });
+    const panel = createAccountService({ selectSource: async () => ({ type: "keychain" }), readToken: stub.readToken });
+    await panel.configure(dir);
+    await rejects(panel.login(), "INVALID_CREDENTIAL");
+    assert.deepEqual(stub.calls, ["antigravity-unified"]);
+    await assert.rejects(fs.access(path.join(dir, "agy-account.json")));
+    assert.equal(await panel.hasSession(), false);
+    await rejects(panel.getQuota(), "NOT_CONNECTED");
+  });
+  await check("an explicitly selected Keychain account is honoured and stays inside the whitelist", async () => {
+    const dir = path.join(root, "explicit-panel"), stub = keychainStub({ unified: unifiedCredential, legacy: legacyCredential });
+    let selected = { type: "keychain", account: "antigravity" };
+    const panel = createAccountService({ selectSource: async () => selected, readToken: stub.readToken });
+    await panel.configure(dir);
+    assert.deepEqual(await panel.login(), { email: "legacy@example.test" });
+    assert.deepEqual(stub.calls, ["antigravity"]);
+    assert.equal(JSON.parse(await fs.readFile(path.join(dir, "agy-account.json"), "utf8")).keychainAccount, "antigravity");
+    selected = { type: "keychain", account: "other" };
+    await assert.rejects(panel.login(), /無效/);
+    assert.deepEqual(stub.calls, ["antigravity"]);
+    assert.equal(JSON.parse(await fs.readFile(path.join(dir, "agy-account.json"), "utf8")).accountId, legacyCredential.accountId);
+  });
+  await check("configure rejects a non-whitelisted keychainAccount and drops the cached quota", async () => {
+    const dir = path.join(root, "bad-account-panel"), stub = keychainStub({ unified: unifiedCredential, legacy: legacyCredential });
+    const panel = createAccountService({ selectSource: async () => ({ type: "keychain" }), readToken: stub.readToken });
+    await panel.configure(dir); await panel.login();
+    const file = path.join(dir, "agy-account.json"), saved = JSON.parse(await fs.readFile(file, "utf8"));
+    const cache = { quota: { account: { id: saved.accountId }, source: "agy-cli", limitId: "google:all" } };
+    for (const name of ["quota-cache.json", "quota-history.json"]) await fs.writeFile(path.join(dir, name), JSON.stringify(cache));
+    await fs.writeFile(file, JSON.stringify({ ...saved, keychainAccount: "other" }));
+    await panel.configure(dir);
+    for (const name of ["quota-cache.json", "quota-history.json"]) await assert.rejects(fs.access(path.join(dir, name)));
+    assert.equal(await panel.hasSession(), false);
+    await rejects(panel.getQuota(), "NOT_CONNECTED");
   });
 }
 async function verifySharedAuth() {

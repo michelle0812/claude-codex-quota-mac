@@ -11,6 +11,7 @@ const { once } = require("node:events");
 const net = require("node:net");
 const { readCredential } = require("../src/main/quota-service");
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const envelope = bytes => "go-keyring-base64:" + Buffer.from(bytes).toString("base64");
 async function until(run, message) {
   const deadline = Date.now() + 20000;
   while (Date.now() < deadline) {
@@ -47,10 +48,21 @@ async function smoke(bundle) {
   let child; const clients = []; let stderr = "";
   try {
     const tokenFile = path.join(directory, "synthetic-agy-token");
-    const jwt = `header.${Buffer.from(JSON.stringify({ sub: "smoke-account", email: "smoke@example.test" })).toString("base64url")}.signature`;
-    const tokenBytes = JSON.stringify({ token: { access_token: "smoke-access-token", refresh_token: "smoke-refresh-token", expiry: "2030-01-01T01:00:00Z" }, id_token: jwt });
+    // Synthetic AGY 1.6 unified envelope: no id_token JWT, plaintext id_token_email.
+    const tokenBytes = JSON.stringify({ token: { access_token: "smoke-access-token", token_type: "Bearer", refresh_token: "smoke-refresh-token", expiry: "2030-01-01T01:00:00.123456+08:00" }, auth_method: "consumer", unified: true, id_token_email: "smoke@example.test" });
+    // Both synthetic Keychain entries must pin the same identity as tokenFile,
+    // otherwise the startup file-binding check reports ACCOUNT_CHANGED. The
+    // legacy JWT therefore carries the email claim without a sub.
+    const legacyJwt = `header.${Buffer.from(JSON.stringify({ email: "smoke@example.test" })).toString("base64url")}.signature`;
+    const legacyBytes = JSON.stringify({ token: { access_token: "smoke-access-token", refresh_token: "smoke-refresh-token", expiry: "2030-01-01T01:00:00Z" }, id_token: legacyJwt });
     await fs.writeFile(tokenFile, tokenBytes, { mode: 0o600 });
-    const { accountId } = await readCredential(tokenFile);
+    const { accountId, email } = await readCredential(tokenFile);
+    assert.equal(email, "smoke@example.test");
+    const keychainEnvelopes = { "antigravity-unified": envelope(tokenBytes), "antigravity": envelope(legacyBytes) };
+    for (const [account, stdout] of Object.entries(keychainEnvelopes)) {
+      const pinned = await readCredential({ type: "keychain", account }, { runCommand: async () => ({ stdout }) });
+      assert.equal(pinned.accountId, accountId); assert.equal(pinned.email, "smoke@example.test");
+    }
     await fs.writeFile(path.join(directory, "agy-account.json"), JSON.stringify({ version: 1, tokenFile, accountId, group: "gemini" }));
     await fs.writeFile(path.join(directory, "widget-settings.json"), JSON.stringify({ signal: { autoUpdateCheck: false } }));
     const wrapper = path.join(directory, "test-main.cjs");
@@ -67,8 +79,10 @@ function scopedExec(...args){return cp.execFileOriginal(...args);}
 cp.execFileOriginal=cp.execFile;
 scopedExec[util.promisify.custom]=async(command,args,options)=>{
  if(command==='/usr/bin/security'){
-  if(JSON.stringify(args)!==JSON.stringify(['find-generic-password','-s','gemini','-a','antigravity','-w'])) throw Error('Unexpected Keychain access');
-  return {stdout:'go-keyring-base64:'+Buffer.from(${JSON.stringify(tokenBytes)}).toString('base64')};
+  const envelopes=${JSON.stringify(keychainEnvelopes)};
+  const account=Object.keys(envelopes).find(name=>JSON.stringify(args)===JSON.stringify(['find-generic-password','-s','gemini','-a',name,'-w']));
+  if(!account) throw Error('Unexpected Keychain access');
+  return {stdout:envelopes[account]};
  }
  if(command===${JSON.stringify(path.join(os.homedir(), ".local/bin/agy"))}){
   if(JSON.stringify(args)!==JSON.stringify(['-p','/usage','--output-format','json'])) throw Error('Unexpected AGY command');
@@ -148,9 +162,11 @@ require(${JSON.stringify(path.join(bundle, "Contents/Resources/app.asar/src/main
     await until(() => main.eval("document.readyState === 'complete' && document.querySelector('#quotaGroupName')?.textContent === 'Claude and GPT Models'"), 'Group selection did not survive reload');
     await main.eval("renderQuotaState({...state.snapshot,status:'error',error:{message:'測試更新失敗'}});document.querySelector('#liquidMeter').click();true");
     assert.ok(await main.eval("document.querySelector('#statusText').textContent.includes('測試更新失敗')"));
-    assert.equal(await main.eval("document.querySelector('#primaryText').textContent"), '未提供');
-    await main.eval("document.querySelector('#liquidMeter').dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));true");
     assert.equal(await main.eval("document.querySelector('#quotaGroupName').textContent"), 'Gemini Models');
+    const stalePrimaryText = await main.eval("document.querySelector('#primaryText').textContent");
+    assert.ok(stalePrimaryText.startsWith(Math.round(initial.quota.groups[0].primary.usedPercent)+'%'), stalePrimaryText);
+    await main.eval("document.querySelector('#liquidMeter').dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));true");
+    assert.equal(await main.eval("document.querySelector('#quotaGroupName').textContent"), 'Claude and GPT Models');
     console.log('Orb previews (synthetic test data):', previewPaths.join(', '));
     await main.eval("window.quotaBridge.openSettings()");
     const settingsTarget = await until(async () => (await targets()).find(t => t.url.includes("settings.html")), "Settings not loaded");
@@ -162,10 +178,14 @@ require(${JSON.stringify(path.join(bundle, "Contents/Resources/app.asar/src/main
     await until(async () => { const state = await getState(); return state.status === "error" && state.quota === null; }, "Disconnect kept old quota");
     await settings.eval("document.querySelector('#connect').click();true");
     await until(async () => { const state = await getState(); return state.status === "ready" && state.quota?.groups?.length === 2; }, "Reconnect did not restore two groups");
-    assert.equal(JSON.parse(await fs.readFile(path.join(directory, "agy-account.json"), "utf8")).keychainAccount, "antigravity");
+    const binding = JSON.parse(await fs.readFile(path.join(directory, "agy-account.json"), "utf8"));
+    assert.equal(binding.keychainAccount, "antigravity-unified");
+    assert.equal(binding.tokenFile, null); assert.equal(binding.accountId, accountId);
+    assert.ok(!JSON.stringify(binding).includes("smoke-access-token"));
+    await until(() => settings.eval("document.querySelector('#account').textContent.includes('smoke@example.test') && !document.querySelector('#disconnect').hidden"), "Reconnect did not show the unified account email");
     assert.equal(await fs.readFile(tokenFile, "utf8"), tokenBytes);
     assert.deepEqual(main.errors, []); assert.deepEqual(settings.errors, []);
-    console.log("Verified packaged Google orb: original 390×336 size, cyclic mouse/keyboard selection, per-group percentages/reset/pace, persistence after refresh/reload, stale error preservation, settings and disconnect/reconnect, no heading overlap or renderer errors.");
+    console.log("Verified packaged Google orb: original 390×336 size, cyclic mouse/keyboard selection, per-group percentages/reset/pace, persistence after refresh/reload, stale error preservation, settings and disconnect/reconnect onto the unified Keychain entry, no heading overlap or renderer errors.");
   } catch (error) {
     throw new Error(`${error.message}\nElectron output: ${stderr}`);
   } finally {

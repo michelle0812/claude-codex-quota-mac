@@ -20,6 +20,9 @@ const QUOTA_GROUPS = Object.freeze([
   Object.freeze({ id: "gemini", label: "Gemini Models", shortId: "gemini-5h", weeklyId: "gemini-weekly" }),
   Object.freeze({ id: "third-party", label: "Claude and GPT Models", shortId: "3p-5h", weeklyId: "3p-weekly" })
 ]);
+// AGY 1.6 unified Google OAuth writes "antigravity-unified"; older logins keep
+// "antigravity". Read the unified entry first, then fall back to the legacy one.
+const KEYCHAIN_ACCOUNTS = Object.freeze(["antigravity-unified", "antigravity"]);
 const quotaError = (message, code) => Object.assign(new Error(message), { code });
 function quotaGroup(id) {
   const group = QUOTA_GROUPS.find((entry) => entry.id === id);
@@ -33,11 +36,11 @@ function decodeClaims(idToken) {
 async function readCredential(source, { readFile = fs.readFile, runCommand = run } = {}) {
   let raw;
   if (source && typeof source === "object") {
-    if (source.type !== "keychain" || source.account !== "antigravity") {
+    if (source.type !== "keychain" || !KEYCHAIN_ACCOUNTS.includes(source.account)) {
       throw quotaError("不支援的 AGY 鑰匙圈來源。", "INVALID_CREDENTIAL");
     }
     try {
-      const result = await runCommand("/usr/bin/security", ["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"], {
+      const result = await runCommand("/usr/bin/security", ["find-generic-password", "-s", "gemini", "-a", source.account, "-w"], {
         timeout: 30000, maxBuffer: 1024 * 1024
       });
       raw = result.stdout.trim();
@@ -58,15 +61,32 @@ async function readCredential(source, { readFile = fs.readFile, runCommand = run
   }
   const claims = decodeClaims(stored.id_token || token.id_token || "");
   // Local identity pin only, not an authentication decision: Google validates
-  // the access token. Without an ID token, pin the refresh-token fingerprint.
+  // the access token. Legacy logins carry an id_token JWT; AGY 1.6 unified
+  // logins drop it and store a plaintext id_token_email instead. Without
+  // either, pin the refresh-token fingerprint.
   const subject = typeof claims.sub === "string" && claims.sub ? claims.sub : null;
-  const email = typeof claims.email === "string" ? claims.email : null;
+  const claimEmail = typeof claims.email === "string" && claims.email.trim() ? claims.email.trim() : null;
+  const storedEmail = typeof stored?.id_token_email === "string" && stored.id_token_email.trim() ? stored.id_token_email.trim() : null;
+  const email = claimEmail || storedEmail;
   const identity = subject ? `sub:${subject}` : email ? `email:${email}`
     : typeof token.refresh_token === "string" && token.refresh_token ? `refresh:${token.refresh_token}` : null;
   if (!identity) throw quotaError("無法辨識 AGY 帳號，請重新登入 AGY 後再連接。", "INVALID_CREDENTIAL");
   const expiresAt = token.expiry === undefined ? null : Date.parse(token.expiry);
   if (expiresAt !== null && !Number.isFinite(expiresAt)) throw quotaError("AGY 憑證的到期時間無效。", "INVALID_CREDENTIAL");
   return { accessToken: token.access_token, accountId: crypto.createHash("sha256").update(identity).digest("hex"), email, expiresAt };
+}
+// Only a missing entry may fall through to the next account: a corrupt or
+// unreadable unified credential must surface, never silently bind the legacy one.
+async function readLocalKeychainCredential({ readToken = readCredential } = {}) {
+  let lastError;
+  for (const account of KEYCHAIN_ACCOUNTS) {
+    try { return { keychainAccount: account, credential: await readToken({ type: "keychain", account }) }; }
+    catch (error) {
+      if (error?.code !== "CREDENTIAL_MISSING") throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 function normalizeResetTime(value) {
   if (value === null || value === undefined) return null;
@@ -169,8 +189,9 @@ function createQuotaService({ readCredential: readToken = readCredential, readUs
       if (credential.accountId !== accountId) throw quotaError("AGY 已換成另一個帳號，請重新連接此面板。", "ACCOUNT_CHANGED");
       // Old file-based bindings may remain, but the CLI reads the local AGY
       // account. Never present another account's CLI data in such a panel.
-      if (!keychainAccount && (await readToken({ type: "keychain", account: "antigravity" })).accountId !== accountId) {
-        throw quotaError("此面板與本機 AGY 帳號不同，請連接本機 AGY。", "ACCOUNT_CHANGED");
+      if (!keychainAccount) {
+        const { credential: local } = await readLocalKeychainCredential({ readToken });
+        if (local.accountId !== accountId) throw quotaError("此面板與本機 AGY 帳號不同，請連接本機 AGY。", "ACCOUNT_CHANGED");
       }
       return credential;
     }
@@ -182,4 +203,5 @@ function createQuotaService({ readCredential: readToken = readCredential, readUs
   } };
 }
 module.exports = { DEFAULT_TOKEN_FILE, AGY_EXECUTABLE, REQUEST_TIMEOUT_MS, FIVE_HOUR_WINDOW_MINS, SEVEN_DAY_WINDOW_MINS,
-  QUOTA_GROUPS, quotaGroup, readCredential, normalizeWindow, normalizeSnapshot, parseUsageDocument, readUsageJson, createQuotaService };
+  QUOTA_GROUPS, KEYCHAIN_ACCOUNTS, quotaGroup, readCredential, readLocalKeychainCredential, normalizeWindow, normalizeSnapshot,
+  parseUsageDocument, readUsageJson, createQuotaService };
